@@ -6,6 +6,7 @@ use std::num::NonZeroU32;
 use std::path::Path;
 
 use clap::Parser;
+use encoding_rs::UTF_8;
 
 use llama_cpp_2::context::params::LlamaContextParams;
 use llama_cpp_2::context::LlamaContext;
@@ -68,6 +69,12 @@ pub struct MtmdCliParams {
     /// Media marker. If not provided, the default marker will be used.
     #[arg(long = "marker", value_name = "TEXT")]
     pub media_marker: Option<String>,
+    /// Minimum number of tokens used to represent an image (-1 for model default).
+    #[arg(long = "image-min-tokens", value_name = "N", default_value = "-1")]
+    pub image_min_tokens: i32,
+    /// Maximum number of tokens used to represent an image (-1 for model default).
+    #[arg(long = "image-max-tokens", value_name = "N", default_value = "-1")]
+    pub image_max_tokens: i32,
 }
 
 /// State of the MTMD CLI application.
@@ -107,6 +114,8 @@ impl<'a> MtmdCliContext<'a> {
                     .unwrap_or(&llama_cpp_2::mtmd::mtmd_default_marker().to_string())
                     .clone(),
             )?,
+            image_min_tokens: params.image_min_tokens,
+            image_max_tokens: params.image_max_tokens,
         };
 
         let mtmd_ctx = MtmdContext::init_from_file(&params.mmproj_path, model, &mtmd_params)?;
@@ -130,7 +139,7 @@ impl<'a> MtmdCliContext<'a> {
     /// Loads media (image or audio) from the specified file path
     /// # Errors
     pub fn load_media(&mut self, path: &str) -> Result<(), MtmdBitmapError> {
-        let bitmap = MtmdBitmap::from_file(&self.mtmd_ctx, path)?;
+        let bitmap = MtmdBitmap::from_file(&self.mtmd_ctx, path, false)?;
         self.bitmaps.push(bitmap);
         Ok(())
     }
@@ -187,6 +196,7 @@ impl<'a> MtmdCliContext<'a> {
     ) -> Result<(), Box<dyn std::error::Error>> {
         let mut generated_tokens = Vec::new();
         let max_predict = if n_predict < 0 { i32::MAX } else { n_predict };
+        let mut decoder = UTF_8.new_decoder();
 
         for _i in 0..max_predict {
             // Sample next token
@@ -201,7 +211,7 @@ impl<'a> MtmdCliContext<'a> {
             }
 
             // Print token
-            let piece = model.token_to_str(token, Special::Tokenize)?;
+            let piece = model.token_to_piece(token, &mut decoder, true, None)?;
             print!("{piece}");
             io::stdout().flush()?;
 
